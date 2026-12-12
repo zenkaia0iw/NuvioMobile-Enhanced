@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
+import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.servers.ServerItemRef
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.tmdb.TmdbService
@@ -21,6 +22,9 @@ import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import nuvio.composeapp.generated.resources.player_error_stream_ended_early
+import com.nuvio.app.core.logging.InAppLogger
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.player_engine_switching_automatic_message
 import nuvio.composeapp.generated.resources.player_engine_switching_manual_message
@@ -38,7 +42,8 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
     playbackKey: PlaybackKey = activePlaybackKey,
 ): Boolean {
     if (playbackKey != activePlaybackKey) return false
-    val reported = if (partyRateNudge != null) snapshot.copy(playbackSpeed = partyBaseRate()) else snapshot
+    val rated = if (partyRateNudge != null) snapshot.copy(playbackSpeed = partyBaseRate()) else snapshot
+    val reported = guardAbruptEnd(rated, playbackKey)
     playbackSnapshot = if (reported.durationMs <= 0L && playbackSnapshotKey == playbackKey) {
         reported.copy(durationMs = playbackSnapshot.durationMs)
     } else {
@@ -56,6 +61,42 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
     }
     return true
 }
+
+private fun PlayerScreenRuntime.guardAbruptEnd(
+    snapshot: PlayerPlaybackSnapshot,
+    playbackKey: PlaybackKey,
+): PlayerPlaybackSnapshot {
+    if (!snapshot.isEnded) {
+        abruptEndPositionMs = null
+        return snapshot
+    }
+    val previous = playbackSnapshot.takeIf { playbackSnapshotKey == playbackKey }
+    if (abruptEndPositionMs == null && previous != null && !previous.isEnded) {
+        val durationMs = snapshot.durationMs.takeIf { it > 0L } ?: previous.durationMs
+        val lastPositionMs = scrubbingPositionMs ?: previous.positionMs
+        if (durationMs > 0L && !isShortPlaceholderDuration(durationMs) &&
+            durationMs - lastPositionMs > AbruptEndMinRemainingMs
+        ) {
+            abruptEndPositionMs = lastPositionMs.coerceAtLeast(0L)
+            InAppLogger.warn(
+                "Player",
+                "Playback ended at ${snapshot.positionMs}ms of ${durationMs}ms right after ${lastPositionMs}ms; keeping progress",
+            )
+            scope.launch { errorMessage = getString(Res.string.player_error_stream_ended_early) }
+        }
+    }
+    val keptPositionMs = abruptEndPositionMs ?: return snapshot
+    return snapshot.copy(
+        isEnded = false,
+        isPlaying = false,
+        isLoading = false,
+        isOpening = false,
+        positionMs = keptPositionMs,
+        bufferedPositionMs = keptPositionMs,
+    )
+}
+
+private const val AbruptEndMinRemainingMs = 60_000L
 
 internal val PlayerScreenRuntime.activePlaybackIdentity: String
     get() = activeTorrentInfoHash
@@ -418,10 +459,38 @@ internal fun PlayerScreenRuntime.resendAddonPlayerStateAfterSeek() {
     emitAddonPlayerEvent(action)
 }
 
+internal fun PlayerScreenRuntime.exitPlayer() {
+    flushWatchProgress()
+    playerController?.releaseForExit()
+    SmartDownloadsManager.flushPendingWatchedDeletions()
+    args.onBack()
+}
+
+internal fun PlayerScreenRuntime.notifySmartDownloadsProgress() {
+    SmartDownloadsManager.onPlaybackProgress(
+        sourceUrl = activeSourceUrl,
+        videoId = playbackSession.videoId,
+        parentMetaId = playbackSession.parentMetaId,
+        contentType = playbackSession.contentType,
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+        positionMs = playbackSnapshot.positionMs,
+        durationMs = playbackSnapshot.durationMs,
+        isEnded = playbackSnapshot.isEnded,
+        fallbackNextEpisode = nextEpisodeInfo,
+        title = playbackSession.title,
+        poster = playbackSession.poster,
+        background = playbackSession.background,
+        logo = playbackSession.logo,
+        currentBingeGroup = currentStreamBingeGroup,
+    )
+}
+
 internal fun PlayerScreenRuntime.flushWatchProgress(
     scrobbleAction: TrackingScrobbleAction = TrackingScrobbleAction.STOP,
 ) {
     if (!shouldTrackWatchProgress) return
+    notifySmartDownloadsProgress()
     when (scrobbleAction) {
         TrackingScrobbleAction.PAUSE -> emitTrackingScrobblePause()
         TrackingScrobbleAction.STOP -> emitStopScrobbleForCurrentProgress()
@@ -449,6 +518,7 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
             session = playbackSession,
             snapshot = playbackSnapshot,
         )
+        notifySmartDownloadsProgress()
         resendAddonPlayerStateAfterSeek()
 
         val progressPercent = currentPlaybackProgressPercent()
@@ -495,6 +565,7 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
 
 internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
     if (!shouldTrackWatchProgress) return
+    notifySmartDownloadsProgress()
     val now = WatchProgressClock.nowEpochMs()
     if (now - lastProgressPersistEpochMs < PlaybackProgressPersistIntervalMs) return
     lastProgressPersistEpochMs = now
@@ -508,8 +579,14 @@ internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
 internal val AndroidPlaybackEngine.switchTarget: AndroidPlaybackEngine
     get() = if (this == AndroidPlaybackEngine.Libmpv) AndroidPlaybackEngine.ExoPlayer else AndroidPlaybackEngine.Libmpv
 
+// Encrypted HLS stays on ExoPlayer (libmpv's FFmpeg cannot decrypt it), so a switch to libmpv would do nothing.
+private val PlayerScreenRuntime.clearKeyHlsNeedsExoPlayer: Boolean
+    get() = activeStream?.behaviorHints?.clearKeys != null &&
+        (activeStreamType == "hls" || activeSourceUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
+
 internal fun PlayerScreenRuntime.switchPlaybackEngine() {
     val target = playerController?.playbackEngine?.switchTarget ?: return
+    if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return
     flushWatchProgress()
     if (initialSeekApplied) {
         activeInitialPositionMs = playbackSnapshot.itemPositionMs.coerceAtLeast(0L)
@@ -554,6 +631,7 @@ internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     } else {
         AndroidPlaybackEngine.Libmpv
     }
+    if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return false
 
     engineFailoverTriggered = true
     engineFailoverSourceIdentity = sourceIdentity
