@@ -48,19 +48,29 @@ internal fun StyledSubtitleOverlay(
     modifier: Modifier = Modifier,
     videoAspectRatio: Float = 0f,
     videoResizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
+    controlsVisible: Boolean = false,
 ) {
     val fontFamily = rememberSubtitleFontFamily(style.appearance.fontId)
-    if (cues.isEmpty) return
     val density = LocalDensity.current
+    val animatedControlsLiftState = androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (controlsVisible) 108.dp else 0.dp,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 200),
+        label = "subtitleControlsLift",
+    )
+    if (cues.isEmpty) return
     BoxWithConstraints(modifier.fillMaxSize()) {
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val containerHeightPx = with(density) { maxHeight.toPx() }
         val fittedVideoBounds = subtitleVideoBoundsPx(
-            containerWidthPx = with(density) { maxWidth.toPx() },
-            containerHeightPx = with(density) { maxHeight.toPx() },
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
             videoAspectRatio = videoAspectRatio,
             resizeMode = videoResizeMode,
         )
         val scale = (maxHeight / 360.dp).coerceAtMost(1f)
-        val bottomInset = maxHeight * (0.0533f + style.bottomOffset.coerceIn(0, 200) / 1000f)
+        val controlsLift = animatedControlsLiftState.value * scale
+        val bottomInset = (maxHeight * (0.0533f + style.bottomOffset.coerceIn(0, 200) / 1000f) + controlsLift)
+            .coerceAtMost(maxHeight * 0.45f)
         val topInset = maxHeight * TOP_SUBTITLE_INSET_FRACTION
         val sideInset = maxWidth * SIDE_SUBTITLE_INSET_FRACTION
         cues.blocks.forEach { block ->
@@ -78,8 +88,8 @@ internal fun StyledSubtitleOverlay(
                     text = block.text,
                     style = style,
                     scale = scale,
-                    videoWidthPx = fittedVideoBounds.width,
-                    videoHeightPx = fittedVideoBounds.height,
+                    videoWidthPx = fittedVideoBounds.width.coerceAtMost(containerWidthPx),
+                    videoHeightPx = fittedVideoBounds.height.coerceAtMost(containerHeightPx),
                     fontFamily = fontFamily,
                     horizontal = block.horizontal,
                 )
@@ -216,15 +226,32 @@ internal fun StyledSubtitleText(
                 .semantics { this.text = text },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawRoundRect(
-                    color = style.backgroundColor,
-                    topLeft = Offset(edgePaddingPx, edgePaddingPx),
-                    size = androidx.compose.ui.geometry.Size(
-                        contentWidth,
-                        (size.height - edgePaddingPx * 2).coerceAtLeast(0f),
-                    ),
-                    cornerRadius = CornerRadius(radius),
-                )
+                if (style.appearance.backgroundPerLine) {
+                    val lastLine = layout.lineCount - 1
+                    for (line in 0..lastLine) {
+                        val start = layout.getLineLeft(line)
+                        val end = layout.getLineRight(line)
+                        if (end <= start) continue
+                        val top = origin.y + layout.getLineTop(line) - if (line == 0) paddingY else 0f
+                        val bottom = origin.y + layout.getLineBottom(line) + if (line == lastLine) paddingY else 0f
+                        drawRoundRect(
+                            color = style.backgroundColor,
+                            topLeft = Offset(origin.x + start - paddingX, top),
+                            size = androidx.compose.ui.geometry.Size(end - start + paddingX * 2, bottom - top),
+                            cornerRadius = CornerRadius(radius),
+                        )
+                    }
+                } else {
+                    drawRoundRect(
+                        color = style.backgroundColor,
+                        topLeft = Offset(edgePaddingPx, edgePaddingPx),
+                        size = androidx.compose.ui.geometry.Size(
+                            contentWidth,
+                            (size.height - edgePaddingPx * 2).coerceAtLeast(0f),
+                        ),
+                        cornerRadius = CornerRadius(radius),
+                    )
+                }
             }
 
             if (style.appearance.shadowEnabled && shadowOpacity > 0f) {

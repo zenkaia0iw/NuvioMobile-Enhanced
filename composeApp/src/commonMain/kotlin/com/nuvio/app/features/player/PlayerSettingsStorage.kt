@@ -50,8 +50,14 @@ internal expect object PlayerSettingsStorage {
     fun loadSwipeToSeekEnabled(): Boolean?
     fun loadPlayerControlGlassEnabled(): Boolean?
     fun savePlayerControlGlassEnabled(enabled: Boolean)
+    fun loadAvoidDisplayCutout(): Boolean?
+    fun saveAvoidDisplayCutout(enabled: Boolean)
+    fun loadLiftSubtitlesWithControls(): Boolean?
+    fun saveLiftSubtitlesWithControls(enabled: Boolean)
     fun loadShowSkipButtons(): Boolean?
     fun saveShowSkipButtons(enabled: Boolean)
+    fun loadShowEndTime(): Boolean?
+    fun saveShowEndTime(enabled: Boolean)
     fun saveSwipeToSeekEnabled(enabled: Boolean)
     fun loadSeekPreviewEnabled(): Boolean?
     fun saveSeekPreviewEnabled(enabled: Boolean)
@@ -83,6 +89,8 @@ internal expect object PlayerSettingsStorage {
     fun saveSubtitleBackgroundColor(colorHex: String)
     fun loadSubtitleAppearance(): String?
     fun saveSubtitleAppearance(value: String)
+    fun loadAssSubtitleStyle(): String?
+    fun saveAssSubtitleStyle(value: String)
     fun loadSubtitleOutlineColor(): String?
     fun saveSubtitleOutlineColor(colorHex: String)
     fun loadSubtitleOutlineEnabled(): Boolean?
@@ -119,6 +127,12 @@ internal expect object PlayerSettingsStorage {
     fun saveAndroidLibmpvYuv420pEnabled(enabled: Boolean)
     fun saveAndroidAnimeUpscaleEnabled(enabled: Boolean)
     fun saveAndroidAnimeLineSharpenEnabled(enabled: Boolean)
+    fun loadAnimePresetIndex(): Int?
+    fun saveAnimePresetIndex(index: Int)
+    fun loadAnimeAllMedia(): Boolean?
+    fun saveAnimeAllMedia(enabled: Boolean)
+    fun loadIosInterpolationAllMedia(): Boolean?
+    fun saveIosInterpolationAllMedia(enabled: Boolean)
     fun saveAndroidExoChaptersEnabled(enabled: Boolean)
     fun saveChapterTitleEnabled(enabled: Boolean)
     fun loadRememberAudioDelayPerDevice(): Boolean?
@@ -135,6 +149,8 @@ internal expect object PlayerSettingsStorage {
     fun saveMaintainOriginalAudioOnDownmix(enabled: Boolean)
     fun loadCenterMixLevelDb(): Int?
     fun saveCenterMixLevelDb(db: Int)
+    fun loadNightMode(): String?
+    fun saveNightMode(value: String)
     fun loadDecoderPriority(): Int?
     fun saveDecoderPriority(priority: Int)
     fun loadMapDV7ToHevc(): Boolean?
@@ -218,6 +234,10 @@ internal expect object PlayerSettingsStorage {
     fun saveMiniPlayerEnabled(enabled: Boolean)
     fun loadPrivateViewingEnabled(): Boolean?
     fun savePrivateViewingEnabled(enabled: Boolean)
+    fun loadStillWatchingEnabled(): Boolean?
+    fun saveStillWatchingEnabled(enabled: Boolean)
+    fun loadStillWatchingEpisodeThreshold(): Int?
+    fun saveStillWatchingEpisodeThreshold(threshold: Int)
     fun loadUseLibass(): Boolean?
     fun saveUseLibass(enabled: Boolean)
     fun loadLibassRenderType(): String?

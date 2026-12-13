@@ -1,6 +1,7 @@
 package com.nuvio.app
 
 import com.nuvio.app.features.settings.PreloadAppBrandWordmark
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -218,6 +219,15 @@ internal fun AppGate(
         profileSelectionTransitionActive = true
     }
 
+    fun afterProfilePreload(profile: NuvioProfile, select: () -> Unit) {
+        ThemeSettingsRepository.applyProfileTheme(profile.profileIndex)
+        gateScope.launch {
+            ProfileRepository.preload(profile.profileIndex)
+            if (transitioningProfile?.profileIndex != profile.profileIndex) return@launch
+            select()
+        }
+    }
+
     LaunchedEffect(profileSelectionTransitionActive) {
         if (!profileSelectionTransitionActive) return@LaunchedEffect
         val minDuration = if (profileTransitionOrigin != null) {
@@ -307,11 +317,13 @@ internal fun AppGate(
             autoSkipProfileSelection = false
             beginProfileTransition(profile)
             skipProfileSelectionEnterAnimation = true
-            appGateController.beginContentReload()
-            ProfileRepository.selectProfile(profile.profileIndex)
-            SyncManager.pullAllForProfile(profile.profileIndex)
-            gateScreen = AppGateScreen.Main.name
-            onActivate?.invoke(AppScreenTab.Home)
+            afterProfilePreload(profile) {
+                appGateController.beginContentReload()
+                ProfileRepository.selectProfile(profile.profileIndex)
+                SyncManager.pullAllForProfile(profile.profileIndex)
+                gateScreen = AppGateScreen.Main.name
+                onActivate?.invoke(AppScreenTab.Home)
+            }
         }
     }
 
@@ -698,13 +710,15 @@ internal fun AppGate(
                         ) {
                             beginProfileTransition(profile, tapCenter)
                             skipProfileSelectionEnterAnimation = false
-                            selectProfile(
-                                profile = profile,
-                                sync = authState is AuthState.Authenticated,
-                            )
-                            gateScreen = AppGateScreen.Main.name
-                            if (!renderMainContent) {
-                                onActivate?.invoke(AppScreenTab.Home)
+                            afterProfilePreload(profile) {
+                                selectProfile(
+                                    profile = profile,
+                                    sync = authState is AuthState.Authenticated,
+                                )
+                                gateScreen = AppGateScreen.Main.name
+                                if (!renderMainContent) {
+                                    onActivate?.invoke(AppScreenTab.Home)
+                                }
                             }
                         }
                     },
